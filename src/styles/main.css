@@ -1584,8 +1584,89 @@ label {
   border-radius: var(--border-radius-sm);
 }
 
+.history-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  cursor: text;
+}
+
+.history-edit-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.history-body {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: flex-start;
+}
+
+.history-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: 0 var(--space-sm);
+}
+
+.history-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--font-size-sm);
+}
+
+.history-people li {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: baseline;
+}
+
+.history-paid-mark {
+  width: 1.2em;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.history-people li.is-paid .history-paid-mark {
+  color: var(--success);
+}
+
+.history-person {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.history-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.history-more {
+  color: var(--text-muted);
+  padding-left: calc(1.2em + var(--space-xs));
+}
+
+.history-status {
+  align-self: flex-start;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.history-status.is-done {
+  color: var(--success);
+  font-weight: 600;
+}
+
 .history-label {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   background-color: transparent;
   border: 1px solid transparent;
   border-radius: var(--border-radius-sm);
@@ -1624,16 +1705,21 @@ label {
   font-size: var(--font-size-sm);
 }
 
+/* Destructive action kept small, at the end of the row. */
+.history-actions .history-delete {
+  flex: 0 0 auto;
+  min-width: 44px;
+}
+
 .history-receipt {
-  display: inline-block;
-  align-self: flex-start;
-  margin-top: var(--space-xs);
+  display: block;
+  flex-shrink: 0;
 }
 
 .history-receipt-thumb {
   display: block;
-  max-width: 96px;
-  max-height: 128px;
+  max-width: 64px;
+  max-height: 96px;
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-sm);
   object-fit: cover;

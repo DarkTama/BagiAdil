@@ -5,10 +5,10 @@
 
 import { formatCurrency } from '../engine/formatter.js';
 import { t } from '../i18n/index.js';
-import { buildShareUrl, encodeSnapshot } from './snapshot.js';
+import { buildShareUrl, encodeSnapshot, computeSplit } from './snapshot.js';
 import { effectiveDiscount } from './results.js';
 import { getSession, getPayment, subscribe, update } from './session.js';
-import { savePaymentInfo, getHistoryEntry, saveHistoryEntry } from './storage.js';
+import { savePaymentInfo, getHistoryEntry, setHistoryShortLink } from './storage.js';
 import { showToast } from './toast.js';
 
 let containerEl = null;
@@ -198,20 +198,21 @@ function render() {
 }
 
 function shortLinkOptedIn() {
-  return !!containerEl?.querySelector('#share-short')?.checked;
+  // The box lives in the export panel; without it (no panel) keep the default.
+  const box = containerEl?.querySelector('#share-short');
+  return box ? box.checked : true;
 }
 
 /**
- * The server shortlink for the live snapshot. Kept on the history entry and
- * reused while the payload is unchanged and it has more than a day left
- * (links live 3 days), so a friend never gets a link that dies within hours.
+ * The server shortlink for a snapshot. Kept on its history entry and reused
+ * while the payload is unchanged and it has more than a day left (links live
+ * 3 days), so a friend never gets a link that dies within hours.
+ * @param {object} snapshot
+ * @param {string|null} historyId
  * @returns {Promise<string>} the /s/<id> URL
  */
-function ensureShortLink() {
-  const snapshot = getLiveSnapshot();
-  if (!snapshot) return Promise.reject(new Error('no split'));
+function ensureShortLink(snapshot, historyId) {
   const payload = encodeSnapshot(snapshot);
-  const { historyId } = getSession();
   const saved = historyId ? getHistoryEntry(historyId)?.shortLink : null;
   if (saved?.payload === payload && saved.expiresAt - Date.now() > SHORTLINK_MIN_LEFT_MS) {
     return Promise.resolve(`${location.origin}/s/${saved.id}`);
@@ -220,7 +221,7 @@ function ensureShortLink() {
     const pending = fetch('/api/s', { method: 'POST', body: payload })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then(({ id, expiresAt }) => {
-        if (historyId) saveHistoryEntry({ id: historyId, shortLink: { id, payload, expiresAt } });
+        if (historyId) setHistoryShortLink(historyId, { id, payload, expiresAt });
         return `${location.origin}/s/${id}`;
       });
     pendingShortLinks.set(payload, pending);
@@ -230,16 +231,14 @@ function ensureShortLink() {
 }
 
 /**
- * The link to hand out: the shortlink when opted in, else the long #share= link.
+ * The link to hand out: the shortlink by default, else the long #share= link.
  * A failed shortlink falls back to the long link rather than sharing nothing.
  * @returns {Promise<string>}
  */
-async function getShareUrl() {
-  const snapshot = getLiveSnapshot();
-  if (!snapshot) return '';
+async function getShareUrl(snapshot, historyId) {
   if (shortLinkOptedIn()) {
     try {
-      return await ensureShortLink();
+      return await ensureShortLink(snapshot, historyId);
     } catch {
       showToast(t('export.shortLinkFailed'), 'warning');
     }
@@ -258,22 +257,25 @@ function getLiveSnapshot() {
 }
 
 /** The full summary text (link included), as copied or shared. */
-async function buildShareText() {
-  const { calc } = getSession();
-  if (!calc) return '';
-  // Calculated params, not live inputs: the text must match the results on screen.
-  const url = await getShareUrl();
-  return generateWhatsAppText(calc.result, calc.snapshot.params, url, getPayment(), calc.itemsMap);
+async function buildShareText(snapshot, historyId) {
+  const { result, itemsMap, payment } = computeSplit(snapshot);
+  if (!result) return '';
+  const url = await getShareUrl(snapshot, historyId);
+  return generateWhatsAppText(result, snapshot.params || {}, url, payment, itemsMap);
 }
 
-async function handleShareLink() {
-  const btn = containerEl.querySelector('.export-share-btn');
-
-  // Phones get the native share sheet with the full text (the link is in it,
-  // so no separate `url`: some apps would paste it twice). Desktops have no
-  // sheet, and copying the text would duplicate the Copy button: copy the link.
+/**
+ * Share a split. Phones get the native share sheet with the full text (the
+ * link is in it, so no separate `url`: some apps would paste it twice).
+ * Desktops have no sheet, and copying the text would duplicate the Copy
+ * button there: copy the link.
+ * @param {object} snapshot - split with its payment
+ * @param {string|null} historyId - entry that keeps the shortlink
+ * @param {HTMLElement} [btn] - button that shows the copied state
+ */
+export async function shareSplit(snapshot, historyId, btn) {
   if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) {
-    const text = await buildShareText();
+    const text = await buildShareText(snapshot, historyId);
     if (!text) return;
     try {
       await navigator.share({ title: t('export.wa.title'), text });
@@ -284,8 +286,12 @@ async function handleShareLink() {
     await copyText(text, btn);
     return;
   }
-  const url = await getShareUrl();
-  if (url) await copyText(url, btn);
+  await copyText(await getShareUrl(snapshot, historyId), btn);
+}
+
+function handleShareLink() {
+  const snapshot = getLiveSnapshot();
+  if (snapshot) shareSplit(snapshot, getSession().historyId, containerEl.querySelector('.export-share-btn'));
 }
 
 async function copyText(text, btn) {
@@ -308,7 +314,8 @@ function handlePrint() {
 }
 
 async function handleWhatsAppCopy() {
-  const text = await buildShareText();
+  const snapshot = getLiveSnapshot();
+  const text = snapshot && (await buildShareText(snapshot, getSession().historyId));
   if (text) await copyText(text, containerEl.querySelector('.export-wa-btn'));
 }
 

@@ -301,6 +301,21 @@ export function renameHistoryEntry(id, label) {
 }
 
 /**
+ * Remember an entry's shortlink. Leaves `updatedAt` alone: sharing an old
+ * split must not move it to the top of the list.
+ * @param {string} id
+ * @param {{id: string, payload: string, expiresAt: number}} shortLink
+ * @returns {boolean} true when the entry exists and the write succeeded
+ */
+export function setHistoryShortLink(id, shortLink) {
+  const entries = readHistory();
+  const entry = entries.find((e) => e.id === id);
+  if (!entry) return false;
+  entry.shortLink = shortLink;
+  return writeHistory(entries);
+}
+
+/**
  * Remove all history entries.
  */
 export function clearHistory() {

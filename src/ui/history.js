@@ -1,12 +1,14 @@
 /**
  * Split history component.
  * Lists past splits saved in localStorage and lets the user reload, rename,
- * share, or delete them. All data stays in the browser.
+ * share, or delete them. Entries live in this browser; sharing may upload one
+ * as a shortlink (see export.js).
  */
 
-import { t } from '../i18n/index.js';
+import { t, getLocale } from '../i18n/index.js';
 import { formatCurrency } from '../engine/formatter.js';
-import { computeSplit, buildShareUrl } from './snapshot.js';
+import { computeSplit } from './snapshot.js';
+import { shareSplit } from './export.js';
 import { loadHistory, deleteHistoryEntry, renameHistoryEntry } from './storage.js';
 import { getReceipt, deleteReceipt } from './image-store.js';
 import { getBridgeResendUrl } from './migration.js';
@@ -77,14 +79,34 @@ function render() {
   containerEl.appendChild(list);
 }
 
-function renderEntry(entry) {
-  const row = document.createElement('div');
-  row.className = 'history-entry';
+// People listed on a card before the rest collapse into "+N more".
+const PEOPLE_SHOWN = 4;
 
-  // Editable label
-  const labelInput = document.createElement('input');
+function formatDate(ms) {
+  return new Date(ms).toLocaleString(getLocale() === 'en' ? 'en-GB' : 'id-ID', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderEntry(entry) {
+  const row = el('div', 'history-entry');
+
+  // Editable label; the pencil says it can be renamed.
+  const head = el('label', 'history-head');
+  const labelInput = el('input', 'history-label');
   labelInput.type = 'text';
-  labelInput.className = 'history-label';
   labelInput.value = entry.label || '';
   labelInput.setAttribute('aria-label', t('history.rename'));
   labelInput.addEventListener('change', () => {
@@ -95,72 +117,73 @@ function renderEntry(entry) {
       labelInput.value = entry.label || '';
     }
   });
-  row.appendChild(labelInput);
+  const pencil = el('span', 'history-edit-icon', '✎');
+  pencil.setAttribute('aria-hidden', 'true');
+  head.append(labelInput, pencil);
+  row.appendChild(head);
 
-  // Meta line: date + people count + grand total
-  const meta = document.createElement('div');
-  meta.className = 'history-meta';
-  const date = new Date(entry.createdAt || Date.now()).toLocaleString();
-  let summary = '';
+  const body = el('div', 'history-body');
+  const info = el('div', 'history-info');
+  body.appendChild(info);
+  row.appendChild(body);
+
+  let result = null;
   try {
-    const { result } = computeSplit(entry);
-    if (!result) throw new Error('no summary');
-    // Count only the people actually in the split (those with items / a
-    // non-zero order) - matches the results view. Participants who were
-    // added but assigned nothing do not owe and are not counted.
-    const payers = result.participants;
-    const count = payers.length;
-    const paid = entry.paid || {};
-    const paidCount = payers.filter((p) => paid[p.name]).length;
-    summary =
-      ' · ' +
-      t('history.peopleCount').replace('{n}', count) +
-      ' · ' +
-      formatCurrency(result.grandTotal);
-    if (count > 0 && paidCount > 0) {
-      summary +=
-        ' · ' +
-        t('history.paidCount')
-          .replace('{n}', paidCount)
-          .replace('{total}', count);
-    }
+    result = computeSplit(entry).result;
   } catch {
-    summary = '';
+    // unreadable entry: show the date only
   }
-  meta.textContent = date + summary;
-  row.appendChild(meta);
+  const date = formatDate(entry.createdAt || Date.now());
+  info.appendChild(el('div', 'history-meta', result ? `${date} · ${formatCurrency(result.grandTotal)}` : date));
+
+  if (result) {
+    // Only people who owe something, matching the results view.
+    const paid = entry.paid || {};
+    const payers = result.participants;
+    const list = el('ul', 'history-people');
+    payers.slice(0, PEOPLE_SHOWN).forEach((p) => {
+      const isPaid = !!paid[p.name];
+      const li = el('li', isPaid ? 'is-paid' : '');
+      const mark = el('span', 'history-paid-mark', isPaid ? '✓' : '○');
+      mark.setAttribute('aria-label', t(isPaid ? 'history.paid' : 'history.unpaid'));
+      li.append(mark, el('span', 'history-person', p.name), el('span', 'history-amount', formatCurrency(p.finalPayment)));
+      list.appendChild(li);
+    });
+    if (payers.length > PEOPLE_SHOWN) {
+      list.appendChild(el('li', 'history-more', t('history.more').replace('{n}', payers.length - PEOPLE_SHOWN)));
+    }
+    info.appendChild(list);
+
+    const paidCount = payers.filter((p) => paid[p.name]).length;
+    const allPaid = payers.length > 0 && paidCount === payers.length;
+    info.appendChild(
+      el(
+        'div',
+        allPaid ? 'history-status is-done' : 'history-status',
+        allPaid
+          ? t('history.allPaid')
+          : t('history.paidCount').replace('{n}', paidCount).replace('{total}', payers.length),
+      ),
+    );
+  }
 
   // Actions
-  const actions = document.createElement('div');
-  actions.className = 'history-actions';
+  const actions = el('div', 'history-actions');
 
-  const loadBtn = document.createElement('button');
+  const loadBtn = el('button', 'btn btn-secondary history-load', t('history.load'));
   loadBtn.type = 'button';
-  loadBtn.className = 'btn btn-secondary history-load';
-  loadBtn.textContent = t('history.load');
   loadBtn.addEventListener('click', () => {
     if (onLoadCallback) onLoadCallback(entry);
   });
-  actions.appendChild(loadBtn);
 
-  const shareBtn = document.createElement('button');
+  const shareBtn = el('button', 'btn btn-secondary history-share', t('history.share'));
   shareBtn.type = 'button';
-  shareBtn.className = 'btn history-share';
-  shareBtn.textContent = t('history.share');
-  shareBtn.addEventListener('click', () => {
-    copyText(buildShareUrl(entry));
-    const orig = shareBtn.textContent;
-    shareBtn.textContent = t('share.linkCopied');
-    setTimeout(() => {
-      shareBtn.textContent = orig;
-    }, 2000);
-  });
-  actions.appendChild(shareBtn);
+  shareBtn.addEventListener('click', () => shareSplit(entry, entry.id, shareBtn));
 
-  const deleteBtn = document.createElement('button');
+  const deleteBtn = el('button', 'btn btn-danger history-delete', '\u{1F5D1}');
   deleteBtn.type = 'button';
-  deleteBtn.className = 'btn btn-danger history-delete';
-  deleteBtn.textContent = t('history.delete');
+  deleteBtn.setAttribute('aria-label', t('history.delete'));
+  deleteBtn.title = t('history.delete');
   deleteBtn.addEventListener('click', () => {
     if (window.confirm(t('history.deleteConfirm'))) {
       if (deleteHistoryEntry(entry.id)) {
@@ -170,8 +193,8 @@ function renderEntry(entry) {
       render();
     }
   });
-  actions.appendChild(deleteBtn);
 
+  actions.append(loadBtn, shareBtn, deleteBtn);
   row.appendChild(actions);
 
   // Receipt thumbnail, loaded asynchronously from IndexedDB (if one exists).
@@ -179,39 +202,18 @@ function renderEntry(entry) {
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     objectUrls.push(url);
-    const link = document.createElement('a');
+    const link = el('a', 'history-receipt');
     link.href = url;
     link.target = '_blank';
     link.rel = 'noopener';
-    link.className = 'history-receipt';
     link.title = t('history.viewReceipt');
-    const img = document.createElement('img');
-    img.className = 'history-receipt-thumb';
+    const img = el('img', 'history-receipt-thumb');
     img.src = url;
     img.alt = t('history.viewReceipt');
     img.loading = 'lazy';
     link.appendChild(img);
-    row.appendChild(link);
+    body.appendChild(link);
   });
 
   return row;
-}
-
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.left = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      document.execCommand('copy');
-    } catch {
-      // ignore
-    }
-    document.body.removeChild(textarea);
-  }
 }
