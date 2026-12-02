@@ -176,3 +176,27 @@ describe('expired shortlink', () => {
     expect(q('#export-section').style.display).toBe('none');
   });
 });
+
+describe('history card', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is labelled by who was in it and lists each person with paid status', () => {
+    const card = q('#history .history-entry');
+    expect(card.querySelector('.history-label').value).toBe('Ani');
+    const person = card.querySelector('.history-people li');
+    expect(person.querySelector('.history-person').textContent).toBe('Ani');
+    expect(person.querySelector('.history-amount').textContent).toBe('Rp 20.000');
+    expect(card.querySelector('.history-status').textContent).toBe('0/1 lunas');
+  });
+
+  it('shares with the shortlink and keeps the entry in place', async () => {
+    vi.stubGlobal('fetch', okFetch());
+    const before = JSON.parse(localStorage.getItem('bagiadil_history'))[0].updatedAt;
+    q('#history .history-share').click();
+    await tick();
+    expect(copied).toBe(`${location.origin}/s/abcdefghijkl`);
+    const entry = JSON.parse(localStorage.getItem('bagiadil_history'))[0];
+    expect(entry.shortLink.id).toBe('abcdefghijkl');
+    expect(entry.updatedAt).toBe(before);
+  });
+});

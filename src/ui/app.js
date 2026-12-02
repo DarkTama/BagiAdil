@@ -472,7 +472,7 @@ function saveToHistory() {
   if (historyId) {
     entry.id = historyId;
   } else {
-    entry.label = defaultHistoryLabel();
+    entry.label = defaultHistoryLabel(calc.result.participants.map((p) => p.name));
   }
   const id = saveHistoryEntry(entry);
   if (!id) {
@@ -490,8 +490,10 @@ function saveToHistory() {
   refreshQuickPick();
 }
 
-function defaultHistoryLabel() {
-  return new Date().toLocaleString();
+/** Who was in the split ("Eka, Sofyan +2"); the card shows the date already. */
+function defaultHistoryLabel(names) {
+  const shown = names.slice(0, 3).join(', ');
+  return names.length > 3 ? `${shown} +${names.length - 3}` : shown || new Date().toLocaleString();
 }
 
 /**
