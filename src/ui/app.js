@@ -73,6 +73,11 @@ export function initApp() {
     renderSharedView(sharedSnapshot, migration);
     return;
   }
+  // An expired (or unknown) shortlink lands on an empty "#share=".
+  if (/share=(&|$)/.test(location.hash || '')) {
+    renderSharedView(null, migration);
+    return;
+  }
   // A share link that cannot be decoded: drop it and open the normal editor.
   const brokenShareLink = /share=/.test(location.hash || '');
   if (brokenShareLink) {
@@ -553,7 +558,7 @@ function getSharedSnapshot() {
 
 /**
  * Render a read-only shared split result, hiding all editor controls.
- * @param {object} snapshot
+ * @param {object|null} snapshot - null shows the expired-link message
  */
 function renderSharedView(snapshot, migration = null) {
   // Hide every editor control. Use inline display:none rather than the hidden
@@ -584,7 +589,7 @@ function renderSharedView(snapshot, migration = null) {
       renderResults(result, resultsContainer, itemsMap, { payment, params: snapshot.params });
       document.title = `${formatCurrency(result.grandTotal)} - BagiAdil`;
     } catch {
-      resultsContainer.textContent = t('share.invalid');
+      resultsContainer.textContent = t(snapshot ? 'share.invalid' : 'share.expired');
     }
 
     const newBtn = document.createElement('button');

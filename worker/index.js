@@ -4,7 +4,7 @@
  * Only /api/* and /s/* reach this code (assets.run_worker_first); every other
  * path is served straight from the static assets.
  *
- *   POST /api/s   body: the #share= payload (text). -> { id }
+ *   POST /api/s   body: the #share= payload (text). -> { id, expiresAt (ms) }
  *   GET  /s/:id   -> tiny page that opens /#share=<payload>
  *
  * The stored value is re-encoded from a validated snapshot, so KV only ever
@@ -14,7 +14,7 @@
 import { decodeSnapshot, encodeSnapshot, computeSplit } from '../src/ui/snapshot.js';
 
 const MAX_BYTES = 32 * 1024;
-const TTL_SECONDS = 90 * 24 * 60 * 60;
+const TTL_SECONDS = 3 * 24 * 60 * 60;
 const ID_RE = /^\/s\/([A-Za-z0-9_-]{12})$/;
 
 const json = (body, status = 200) =>
@@ -68,13 +68,13 @@ async function create(request, env, url) {
 
   const id = newId();
   await env.SHARES.put(id, encodeSnapshot(snap), { expirationTtl: TTL_SECONDS });
-  return json({ id }, 201);
+  return json({ id, expiresAt: Date.now() + TTL_SECONDS * 1000 }, 201);
 }
 
 async function open(id, env) {
   const payload = id && env?.SHARES ? await env.SHARES.get(id) : null;
   // A missing or expired link lands on "#share=" with nothing after it, which
-  // the app already reports as an invalid link.
+  // the app shows as an expired-link page (KV cannot tell expired from unknown).
   const target = `/#share=${payload || ''}`;
   // An HTML hop instead of a redirect: a ~32 KB Location header is not safe everywhere.
   const html = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>BagiAdil</title><script>location.replace(${JSON.stringify(target)})</script><a href="${target}">BagiAdil</a>`;

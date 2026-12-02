@@ -172,15 +172,24 @@ describe('Export - WhatsApp items', () => {
     setLocale('id');
   });
 
-  it('lists each person\'s items under their line, without breaking the "- " lines', () => {
-    const result = splitBill({ orders: [{ name: 'Ani', amount: 30000 }], totalDiscount: 0, totalShipping: 0 });
+  it('renders one flush-left block per person when items are listed (no WA list/indent mix)', () => {
+    const result = splitBill({
+      orders: [{ name: 'Ani', amount: 30000 }, { name: 'Budi', amount: 10000 }],
+      totalDiscount: 0,
+      totalShipping: 0,
+    });
     const text = generateWhatsAppText(result, {}, '', null, {
       Ani: [
         { name: 'Nasi', qty: 2, unitPrice: 10000, price: 20000 },
         { name: 'Teh', qty: 1, unitPrice: 10000, price: 10000 },
       ],
     });
-    expect(text).toContain('- Ani: Rp 30.000\n   · 2x Nasi\n   · Teh\n');
-    expect(text.split('\n').filter((l) => l.startsWith('- ')).length).toBe(1);
+    expect(text).toContain('*Ani: Rp 30.000*\n• 2x Nasi\n• Teh\n\n*Budi: Rp 10.000*\n');
+    expect(text.split('\n').some((l) => l.startsWith('- ') || l.startsWith(' '))).toBe(false);
+  });
+
+  it('keeps the compact "- " list when no items are given', () => {
+    const result = splitBill({ orders: [{ name: 'Ani', amount: 30000 }], totalDiscount: 0, totalShipping: 0 });
+    expect(generateWhatsAppText(result)).toContain('- Ani: Rp 30.000\n');
   });
 });

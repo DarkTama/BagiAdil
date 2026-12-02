@@ -4,7 +4,7 @@ import { encodeSnapshot, decodeSnapshot } from '../../src/ui/snapshot.js';
 
 // Mirrors worker/index.js (a Worker module may only export handlers).
 const MAX_BYTES = 32 * 1024;
-const TTL_SECONDS = 90 * 24 * 60 * 60;
+const TTL_SECONDS = 3 * 24 * 60 * 60;
 
 function makeEnv() {
   const store = new Map();
@@ -29,11 +29,12 @@ const post = (body, headers = {}) =>
   new Request(`${ORIGIN}/api/s`, { method: 'POST', body, headers: { origin: ORIGIN, ...headers } });
 
 describe('shortlink worker', () => {
-  it('stores a valid snapshot with a 90-day TTL and serves it back', async () => {
+  it('stores a valid snapshot with a 3-day TTL and returns its expiry and serves it back', async () => {
     const env = makeEnv();
     const res = await worker.fetch(post(encodeSnapshot(snap)), env);
     expect(res.status).toBe(201);
-    const { id } = await res.json();
+    const { id, expiresAt } = await res.json();
+    expect(Math.abs(expiresAt - (Date.now() + TTL_SECONDS * 1000))).toBeLessThan(5000);
     expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
     expect(env.store.get(id).opts.expirationTtl).toBe(TTL_SECONDS);
 
