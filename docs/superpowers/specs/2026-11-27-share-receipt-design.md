@@ -15,7 +15,7 @@ Date: 2026-11-27. Source: audit `w3-design-ux.md` §3(3).
 
 - **Card order:** name, paid status, then the final payment (large), then the rounding line, then the item list (name left, price right). The five breakdown rows sit in a collapsed `<details>` labelled "Rincian".
 - **Shared view:** the page title becomes `Rp <total> - BagiAdil`.
-- **Share button** (`Bagikan Tautan`): devices with a coarse pointer and `navigator.share` open the share sheet. `AbortError` counts as a cancel. Everything else copies to the clipboard, with the existing execCommand fallback.
+- **Share button** (`Bagikan`): devices with a coarse pointer and `navigator.share` open the share sheet with the full summary text (link inside, no separate `url`). `AbortError` counts as a cancel; other failures copy the text. Desktops copy the link only. The copy button is `Salin Teks`.
 - **WhatsApp text:** the first line is now labelled `Total Makanan`, which is the food subtotal (the old label "Total Tagihan" was wrong). Each person's items are listed under their line.
 
 ## 3. `html2pdf.js` replaced with print CSS
@@ -43,7 +43,7 @@ Only `/api/*` and `/s/*` run the Worker. Every other path is served from static 
 - Requests are refused with 403 when `Origin` is a different site.
 - The body is read with a 32 KB cap on the bytes actually received, not on `Content-Length`. Larger bodies get 413.
 - The payload is decoded with the app's own `decodeSnapshot` (which runs `validateSnapshot`). It must also produce a payable split through `computeSplit`; otherwise the response is 400.
-- What gets stored is `encodeSnapshot(snapshot)`, a canonical re-encode, never the raw body. It is stored under a 72-bit random id (12 base64url chars from `crypto.getRandomValues`) with `expirationTtl` set to 90 days. The response is `201 {id}`.
+- What gets stored is `encodeSnapshot(snapshot)`, a canonical re-encode, never the raw body. It is stored under a 72-bit random id (12 base64url chars from `crypto.getRandomValues`) with `expirationTtl` set to 3 days. The response is `201 {id, expiresAt}` (expiresAt in ms).
 
 ### `GET /s/:id`
 
@@ -52,10 +52,10 @@ Only `/api/*` and `/s/*` run the Worker. Every other path is served from static 
 
 ### Client (`src/ui/export.js`)
 
-- The checkbox "Pakai tautan pendek (disimpan di server BagiAdil selama 90 hari)" is off by default. The long `#share=` link stays the default, because it works offline and never leaves the device.
+- The checkbox "Pakai tautan pendek (disimpan di server BagiAdil selama 3 hari)" is on by default (changed 2026-12-02). Unticking it shares the long `#share=` link, which never leaves the device. Nothing is uploaded until Share or Copy is clicked.
 - Ticking the box creates the shortlink right away.
 - The opt-in covers the current calculated split only. When the results go stale or a new split starts, the box is unticked and disabled.
-- While the box stays ticked, editing the payment fields uploads the new payload 1.5 s after typing stops. Each pause in typing can store one version, and every stored version is kept for 90 days.
+- The shortlink is stored on the history entry as `{ id, payload, expiresAt }` and reused while the payload is unchanged and more than a day is left; otherwise a new one is made. An expired or unknown link opens an "expired, ask the sender for a new link" page.
 - Links are cached per payload in a `Map`, so Share and WhatsApp reuse them and each distinct split costs one KV write.
 - If creating the shortlink fails, the box is unticked and a toast is shown. Share and WhatsApp then fall back to the long link.
 - The privacy footer now says data is sent to a server only when a short link is chosen. The copy is in `index.html`, `id.js` and `en.js`.

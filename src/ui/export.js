@@ -1,6 +1,6 @@
 /**
  * Export: print / save as PDF, WhatsApp text, and the share link
- * (long #share= link by default, opt-in server shortlink).
+ * (server shortlink by default, long #share= link when unticked or on failure).
  */
 
 import { formatCurrency } from '../engine/formatter.js';
@@ -8,14 +8,14 @@ import { t } from '../i18n/index.js';
 import { buildShareUrl, encodeSnapshot } from './snapshot.js';
 import { effectiveDiscount } from './results.js';
 import { getSession, getPayment, subscribe, update } from './session.js';
-import { savePaymentInfo } from './storage.js';
+import { savePaymentInfo, getHistoryEntry, saveHistoryEntry } from './storage.js';
 import { showToast } from './toast.js';
 
 let containerEl = null;
-// Shortlinks created this page load, keyed by encoded payload: one KV write
-// per distinct split, reused by both share and WhatsApp.
-const shortLinks = new Map();
-let prefetchTimer = null;
+// In-flight shortlink requests, keyed by encoded payload, so a double click
+// makes one KV write. Finished links live on the history entry.
+const pendingShortLinks = new Map();
+const SHORTLINK_MIN_LEFT_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Initialize the export component. Results, items and the calculated snapshot
@@ -42,17 +42,7 @@ function onSession(state) {
   containerEl.querySelector('.export-share-btn').disabled = disabled;
   containerEl.querySelector('.export-wa-btn').disabled = disabled;
   containerEl.querySelector('.export-pdf-btn').disabled = disabled;
-  // The opt-in covers this calculated split only: a new or edited split must
-  // be opted in again before anything is uploaded.
-  const shortBox = containerEl.querySelector('#share-short');
-  shortBox.disabled = disabled;
-  if (disabled) shortBox.checked = false;
-  // Opted in and the payment changed: make the new shortlink once typing
-  // settles, so a later click can copy without waiting on the network.
-  clearTimeout(prefetchTimer);
-  if (!disabled && shortBox.checked) {
-    prefetchTimer = setTimeout(() => ensureShortLink().catch(() => {}), 1500);
-  }
+  containerEl.querySelector('#share-short').disabled = disabled;
 }
 
 /**
@@ -191,19 +181,14 @@ function render() {
 
   containerEl.appendChild(wrapper);
 
-  // Opt-in shortlink. Off by default: the long link keeps the split in the URL only.
+  // Shortlink on by default; untick to keep the split in the (long) URL only.
+  // Nothing is uploaded until Share or Copy is clicked.
   const shortLabel = document.createElement('label');
   shortLabel.className = 'share-short-option';
   const shortBox = document.createElement('input');
   shortBox.type = 'checkbox';
   shortBox.id = 'share-short';
-  shortBox.addEventListener('change', () => {
-    if (!shortBox.checked) return;
-    ensureShortLink().catch(() => {
-      shortBox.checked = false;
-      showToast(t('export.shortLinkFailed'), 'warning');
-    });
-  });
+  shortBox.checked = true;
   const shortText = document.createElement('span');
   shortText.className = 'share-short-text';
   shortText.textContent = t('export.shortLink');
@@ -217,21 +202,31 @@ function shortLinkOptedIn() {
 }
 
 /**
- * Create (once per payload) the server shortlink for the live snapshot.
+ * The server shortlink for the live snapshot. Kept on the history entry and
+ * reused while the payload is unchanged and it has more than a day left
+ * (links live 3 days), so a friend never gets a link that dies within hours.
  * @returns {Promise<string>} the /s/<id> URL
  */
 function ensureShortLink() {
   const snapshot = getLiveSnapshot();
   if (!snapshot) return Promise.reject(new Error('no split'));
   const payload = encodeSnapshot(snapshot);
-  if (!shortLinks.has(payload)) {
+  const { historyId } = getSession();
+  const saved = historyId ? getHistoryEntry(historyId)?.shortLink : null;
+  if (saved?.payload === payload && saved.expiresAt - Date.now() > SHORTLINK_MIN_LEFT_MS) {
+    return Promise.resolve(`${location.origin}/s/${saved.id}`);
+  }
+  if (!pendingShortLinks.has(payload)) {
     const pending = fetch('/api/s', { method: 'POST', body: payload })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then(({ id }) => `${location.origin}/s/${id}`);
-    shortLinks.set(payload, pending);
-    pending.catch(() => shortLinks.delete(payload));
+      .then(({ id, expiresAt }) => {
+        if (historyId) saveHistoryEntry({ id: historyId, shortLink: { id, payload, expiresAt } });
+        return `${location.origin}/s/${id}`;
+      });
+    pendingShortLinks.set(payload, pending);
+    pending.finally(() => pendingShortLinks.delete(payload)).catch(() => {});
   }
-  return shortLinks.get(payload);
+  return pendingShortLinks.get(payload);
 }
 
 /**
@@ -262,21 +257,35 @@ function getLiveSnapshot() {
   return calc && { ...calc.snapshot, payment: getPayment() };
 }
 
-async function handleShareLink() {
+/** The full summary text (link included), as copied or shared. */
+async function buildShareText() {
+  const { calc } = getSession();
+  if (!calc) return '';
+  // Calculated params, not live inputs: the text must match the results on screen.
   const url = await getShareUrl();
-  if (!url) return;
+  return generateWhatsAppText(calc.result, calc.snapshot.params, url, getPayment(), calc.itemsMap);
+}
+
+async function handleShareLink() {
   const btn = containerEl.querySelector('.export-share-btn');
 
-  // Phones get the native share sheet; desktops copy to the clipboard.
+  // Phones get the native share sheet with the full text (the link is in it,
+  // so no separate `url`: some apps would paste it twice). Desktops have no
+  // sheet, and copying the text would duplicate the Copy button: copy the link.
   if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) {
+    const text = await buildShareText();
+    if (!text) return;
     try {
-      await navigator.share({ title: t('export.wa.title'), url });
+      await navigator.share({ title: t('export.wa.title'), text });
       return;
     } catch (err) {
       if (err?.name === 'AbortError') return; // the user closed the sheet
     }
+    await copyText(text, btn);
+    return;
   }
-  await copyText(url, btn);
+  const url = await getShareUrl();
+  if (url) await copyText(url, btn);
 }
 
 async function copyText(text, btn) {
@@ -299,15 +308,8 @@ function handlePrint() {
 }
 
 async function handleWhatsAppCopy() {
-  const { calc } = getSession();
-  if (!calc) return;
-  const results = calc.result;
-
-  // Calculated params, not live inputs: the text must match the results on screen.
-  const params = calc.snapshot.params;
-  const shareUrl = await getShareUrl();
-  const text = generateWhatsAppText(results, params, shareUrl, getPayment(), calc.itemsMap);
-  await copyText(text, containerEl.querySelector('.export-wa-btn'));
+  const text = await buildShareText();
+  if (text) await copyText(text, containerEl.querySelector('.export-wa-btn'));
 }
 
 function fallbackCopy(text, btn) {
@@ -384,10 +386,19 @@ export function generateWhatsAppText(results, params = {}, shareUrl = '', paymen
   text += `${t('export.wa.shipping')}: ${formatCurrency(totalShipping)}\n\n`;
   text += `*${t('export.wa.split')}:*\n`;
 
-  participants.forEach((p) => {
-    text += `- ${p.name}: ${formatCurrency(p.finalPayment)}\n`;
+  // WhatsApp turns "- " lines into a native list but leaves indented sub-lines
+  // as plain text, so mixing them renders unevenly (worst on WA Web). With items,
+  // use one block per person: bold header + flush-left "• " lines, no indent.
+  const hasItems = participants.some((p) => itemsMap?.[p.name]?.length);
+  participants.forEach((p, i) => {
+    if (!hasItems) {
+      text += `- ${p.name}: ${formatCurrency(p.finalPayment)}\n`;
+      return;
+    }
+    if (i > 0) text += '\n';
+    text += `*${p.name}: ${formatCurrency(p.finalPayment)}*\n`;
     (itemsMap?.[p.name] || []).forEach((item) => {
-      text += `   · ${item.qty > 1 ? `${item.qty}x ` : ''}${item.name}\n`;
+      text += `• ${item.qty > 1 ? `${item.qty}x ` : ''}${item.name}\n`;
     });
   });
 
