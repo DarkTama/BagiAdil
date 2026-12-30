@@ -1544,6 +1544,244 @@ label {
   font-size: var(--font-size-xs);
 }
 
+/* Payment QR (export form, results box, modal) */
+.qris-section {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--border-color);
+}
+
+.qris-section-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.qris-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.qris-actions .btn {
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--font-size-sm);
+}
+
+.qris-section [hidden],
+.qris-modal [hidden] {
+  display: none !important;
+}
+
+.qris-paste-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.qris-paste-input {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-sm);
+  background-color: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.qris-paste-input:focus {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.qris-error {
+  color: var(--error);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.qris-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--success);
+  border-radius: var(--border-radius-sm);
+}
+
+.qris-preview--warning {
+  border-left-color: var(--warning);
+}
+
+.qris-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.qris-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.qris-badge--success {
+  color: var(--success);
+  border-color: var(--success);
+}
+
+.qris-preview-detail {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.qris-preview-note {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.qris-remove-btn {
+  align-self: flex-start;
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--font-size-xs);
+}
+
+.payment-qris-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--border-color);
+}
+
+.payment-qris-label {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.btn-show-qris,
+.btn-pay-qris {
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--font-size-xs);
+}
+
+.btn-pay-qris {
+  width: 100%;
+  margin-top: var(--space-sm);
+}
+
+.qris-modal {
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.qris-modal-title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  color: var(--text-primary);
+}
+
+.qris-modal-label {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.qris-modal-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qris-modal-participant {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.qris-modal-amount {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.qris-canvas-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  padding: var(--space-md);
+  border-radius: var(--border-radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.qris-canvas-wrap canvas,
+.qris-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.qris-modal-note {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.qris-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.qris-modal-actions .btn {
+  width: 100%;
+}
+
+.qris-guide-list {
+  margin: 0 0 var(--space-lg);
+  padding-left: var(--space-lg);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.qris-guide-list li {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 /* Privacy badge */
 .privacy-badge {
   display: flex;
@@ -2169,6 +2407,11 @@ header {
   #export-section,
   .paid-toggle,
   .btn-copy-account,
+  .btn-show-qris,
+  .btn-pay-qris,
+  .qris-section,
+  .qris-paste-panel,
+  .qris-remove-btn,
   .share-new-btn,
   .stale-banner,
   .toast-container {

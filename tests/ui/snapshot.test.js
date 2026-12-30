@@ -10,6 +10,7 @@ import {
   decodeSnapshot,
   validateSnapshot,
 } from '../../src/ui/snapshot.js';
+import { computeCrc16Ccitt } from '../../src/engine/qris.js';
 
 describe('snapshot encode/decode', () => {
   const sample = {
@@ -208,6 +209,98 @@ describe('computeSplit', () => {
     };
     const decoded = decodeSnapshot(encodeSnapshot(snap));
     expect(decoded.payment).toBeUndefined();
+  });
+});
+
+describe('payment qris in snapshots', () => {
+  const tlv = (tag, value) => `${tag}${String(value.length).padStart(2, '0')}${value}`;
+  const qrisBody =
+    tlv('00', '01') +
+    tlv('01', '11') +
+    tlv('26', tlv('00', 'ID.CO.BCA.WWW')) +
+    tlv('58', 'ID') +
+    tlv('59', 'WARUNG MAKAN BUDI') +
+    tlv('60', 'JAKARTA');
+  const qris = `${qrisBody}6304${computeCrc16Ccitt(`${qrisBody}6304`)}`;
+  const strip = {
+    participants: ['Alice'],
+    params: { totalDiscount: 0, totalShipping: 0 },
+    items: [
+      {
+        name: 'A',
+        unitPrice: 10000,
+        totalQty: 1,
+        assignments: [{ person: 'Alice', qty: 1 }],
+      },
+    ],
+  };
+
+  it('buildSnapshot includes qris when non-empty and omits it when empty', () => {
+    const withQris = buildSnapshot(
+      strip.participants,
+      strip.params,
+      strip.items,
+      { bank: 'BCA', accountNumber: '1', accountName: 'Ani', qris },
+    );
+    expect(withQris.payment).toEqual({
+      bank: 'BCA',
+      accountNumber: '1',
+      accountName: 'Ani',
+      qris,
+    });
+    const withoutQris = buildSnapshot(
+      strip.participants,
+      strip.params,
+      strip.items,
+      { bank: 'BCA', accountNumber: '1', accountName: 'Ani', qris: '' },
+    );
+    expect(withoutQris.payment).toEqual({ bank: 'BCA', accountNumber: '1', accountName: 'Ani' });
+    expect(withoutQris.payment).not.toHaveProperty('qris');
+  });
+
+  it('round-trips payment.qris with and without bank fields', () => {
+    const withBank = { ...strip, payment: { bank: 'BCA', accountNumber: '1', accountName: 'Ani', qris } };
+    expect(decodeSnapshot(encodeSnapshot(withBank)).payment).toEqual(withBank.payment);
+
+    const qrisOnly = { ...strip, payment: { bank: '', accountNumber: '', accountName: '', qris } };
+    expect(decodeSnapshot(encodeSnapshot(qrisOnly)).payment).toEqual(qrisOnly.payment);
+  });
+
+  it('appends the 4th pay element only when qris is non-empty', () => {
+    const withQris = encodeSnapshot({ ...strip, payment: { bank: 'BCA', accountNumber: '1', accountName: '', qris } });
+    expect(JSON.parse(decompressFromEncodedURIComponent(withQris))[5]).toEqual(['BCA', '1', '', qris]);
+
+    const withoutQris = encodeSnapshot({ ...strip, payment: { bank: 'BCA', accountNumber: '1', accountName: '' } });
+    expect(JSON.parse(decompressFromEncodedURIComponent(withoutQris))[5]).toEqual(['BCA', '1', '']);
+  });
+
+  it('decodes legacy 3-element pay arrays without qris', () => {
+    const compact = [2, ['Alice'], 0, 0, [['A', 10000, 1, [[0, 1]]]], ['BCA', '1', 'Ani']];
+    const decoded = decodeSnapshot(compressToEncodedURIComponent(JSON.stringify(compact)));
+    expect(decoded.payment).toEqual({ bank: 'BCA', accountNumber: '1', accountName: 'Ani' });
+    expect(decoded.payment).not.toHaveProperty('qris');
+  });
+
+  it('validates payment.qris and rejects invalid, non-string or oversized payloads', () => {
+    expect(validateSnapshot({ ...strip, payment: { bank: '', accountNumber: '', accountName: '', qris } })).toBe(true);
+    expect(validateSnapshot({ ...strip, payment: { bank: 'BCA', accountNumber: '1', accountName: '', qris: '' } })).toBe(true);
+    expect(validateSnapshot({ ...strip, payment: { bank: '', accountNumber: '', accountName: '', qris: 123 } })).toBe(false);
+    expect(
+      validateSnapshot({ ...strip, payment: { bank: '', accountNumber: '', accountName: '', qris: 'bad\nqr' } }),
+    ).toBe(false);
+    expect(
+      validateSnapshot({
+        ...strip,
+        payment: { bank: '', accountNumber: '', accountName: '', qris: 'x'.repeat(1025) },
+      }),
+    ).toBe(false);
+  });
+
+  it('rejects a payload with an invalid or missing qris CRC via decode', () => {
+    const badCompact = [2, ['Alice'], 0, 0, [['A', 10000, 1, [[0, 1]]]], ['', '', '', 'bad\nqr']];
+    expect(decodeSnapshot(compressToEncodedURIComponent(JSON.stringify(badCompact)))).toBeNull();
+    const oversizeCompact = [2, ['Alice'], 0, 0, [['A', 10000, 1, [[0, 1]]]], ['', '', '', 'x'.repeat(1025)]];
+    expect(decodeSnapshot(compressToEncodedURIComponent(JSON.stringify(oversizeCompact)))).toBeNull();
   });
 });
 

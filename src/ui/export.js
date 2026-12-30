@@ -4,14 +4,19 @@
  */
 
 import { formatCurrency } from '../engine/formatter.js';
+import { parseQris, validateQrPayload } from '../engine/qris.js';
 import { t } from '../i18n/index.js';
 import { buildShareUrl, encodeSnapshot, computeSplit } from './snapshot.js';
 import { effectiveDiscount } from './results.js';
 import { getSession, getPayment, subscribe, update } from './session.js';
 import { savePaymentInfo, getHistoryEntry, setHistoryShortLink } from './storage.js';
+import { decodeQrFromFile } from './qris-decode.js';
+import { openQrisGuideModal } from './qris-modal.js';
 import { showToast } from './toast.js';
 
 let containerEl = null;
+let currentQris = '';
+let refreshQrisPreview = null;
 // In-flight shortlink requests, keyed by encoded payload, so a double click
 // makes one KV write. Finished links live on the history entry.
 const pendingShortLinks = new Map();
@@ -54,6 +59,11 @@ function syncPaymentInputs(state) {
     const input = containerEl.querySelector(sel);
     if (input && input.value !== state.payment[field]) input.value = state.payment[field];
   });
+  const nextQris = state.payment.qris || '';
+  if (nextQris !== currentQris) {
+    currentQris = nextQris;
+    refreshQrisPreview?.();
+  }
 }
 
 function render() {
@@ -133,22 +143,216 @@ function render() {
   nameGroup.appendChild(nameInput);
 
   // Typing updates the session and, as before, becomes the saved default.
+  currentQris = storedPayment.qris || '';
   const saveCurrentPayment = () => {
     const raw = {
       bank: bankInput.value,
       accountNumber: numInput.value,
       accountName: nameInput.value,
+      qris: currentQris,
     };
     update({ payment: raw });
     savePaymentInfo(raw);
   };
-  bankInput.addEventListener('input', saveCurrentPayment);
-  numInput.addEventListener('input', saveCurrentPayment);
-  nameInput.addEventListener('input', saveCurrentPayment);
+  const onPaymentInput = () => {
+    saveCurrentPayment();
+    refreshQrisPreview?.();
+  };
+  bankInput.addEventListener('input', onPaymentInput);
+  numInput.addEventListener('input', onPaymentInput);
+  nameInput.addEventListener('input', onPaymentInput);
+
+  // QRIS / payment QR section
+  const qrisSection = document.createElement('div');
+  qrisSection.className = 'qris-section';
+
+  const qrisTitle = document.createElement('div');
+  qrisTitle.className = 'qris-section-title';
+  qrisTitle.textContent = t('payment.qrisLabel');
+  qrisSection.appendChild(qrisTitle);
+
+  const qrisActions = document.createElement('div');
+  qrisActions.className = 'qris-actions';
+
+  const qrisFileInput = document.createElement('input');
+  qrisFileInput.type = 'file';
+  qrisFileInput.id = 'pay-qris-file';
+  qrisFileInput.className = 'qris-file-input';
+  qrisFileInput.accept = 'image/*';
+  qrisFileInput.hidden = true;
+
+  const qrisUploadBtn = document.createElement('button');
+  qrisUploadBtn.type = 'button';
+  qrisUploadBtn.className = 'btn btn-secondary qris-upload-btn';
+  qrisUploadBtn.textContent = t('payment.qrisUpload');
+  qrisUploadBtn.addEventListener('click', () => qrisFileInput.click());
+
+  const qrisGuideBtn = document.createElement('button');
+  qrisGuideBtn.type = 'button';
+  qrisGuideBtn.className = 'btn btn-secondary qris-guide-btn';
+  qrisGuideBtn.textContent = t('payment.qrisGuideLink');
+  qrisGuideBtn.addEventListener('click', openQrisGuideModal);
+
+  const qrisPasteToggle = document.createElement('button');
+  qrisPasteToggle.type = 'button';
+  qrisPasteToggle.className = 'btn btn-secondary qris-paste-toggle';
+  qrisPasteToggle.textContent = t('payment.qrisPasteToggle');
+  qrisPasteToggle.setAttribute('aria-expanded', 'false');
+
+  qrisActions.appendChild(qrisFileInput);
+  qrisActions.appendChild(qrisUploadBtn);
+  qrisActions.appendChild(qrisGuideBtn);
+  qrisActions.appendChild(qrisPasteToggle);
+  qrisSection.appendChild(qrisActions);
+
+  const qrisPastePanel = document.createElement('div');
+  qrisPastePanel.className = 'qris-paste-panel';
+  qrisPastePanel.hidden = true;
+  const qrisPasteInput = document.createElement('textarea');
+  qrisPasteInput.className = 'qris-paste-input';
+  qrisPasteInput.rows = 2;
+  qrisPasteInput.placeholder = t('payment.qrisPastePlaceholder');
+  qrisPasteInput.setAttribute('aria-label', t('payment.qrisPasteToggle'));
+  const qrisApplyBtn = document.createElement('button');
+  qrisApplyBtn.type = 'button';
+  qrisApplyBtn.className = 'btn btn-secondary qris-apply-btn';
+  qrisApplyBtn.textContent = t('payment.qrisApply');
+  qrisPastePanel.appendChild(qrisPasteInput);
+  qrisPastePanel.appendChild(qrisApplyBtn);
+  qrisSection.appendChild(qrisPastePanel);
+
+  const qrisError = document.createElement('div');
+  qrisError.className = 'qris-error';
+  qrisError.setAttribute('role', 'alert');
+  qrisError.hidden = true;
+  qrisSection.appendChild(qrisError);
+
+  const qrisPreview = document.createElement('div');
+  qrisPreview.className = 'qris-preview';
+  qrisPreview.hidden = true;
+  qrisSection.appendChild(qrisPreview);
+
+  const showQrisError = (message) => {
+    qrisError.textContent = message;
+    qrisError.hidden = false;
+  };
+  const clearQrisError = () => {
+    qrisError.textContent = '';
+    qrisError.hidden = true;
+  };
+
+  const updateQrisPreview = () => {
+    qrisPreview.replaceChildren();
+    if (!currentQris || !validateQrPayload(currentQris)) {
+      qrisPreview.hidden = true;
+      qrisPreview.classList.remove('qris-preview--warning');
+      return;
+    }
+    const parsed = parseQris(currentQris);
+    if (!parsed.valid) {
+      qrisPreview.hidden = true;
+      qrisPreview.classList.remove('qris-preview--warning');
+      return;
+    }
+    qrisPreview.hidden = false;
+    qrisPreview.classList.toggle('qris-preview--warning', parsed.kind === 'merchant_dynamic');
+
+    const head = document.createElement('div');
+    head.className = 'qris-preview-head';
+    const badge = document.createElement('span');
+    badge.className = 'qris-badge';
+    const isMerchant = parsed.kind === 'merchant_static' || parsed.kind === 'merchant_dynamic';
+    badge.textContent = isMerchant
+      ? t('payment.qrisDetectedMerchant')
+      : t('payment.qrisDetectedGeneric');
+    head.appendChild(badge);
+
+    if (parsed.kind === 'merchant_static') {
+      const modeBadge = document.createElement('span');
+      modeBadge.className = 'qris-badge qris-badge--success';
+      modeBadge.textContent = t('qris.dynamicAmountNote');
+      head.appendChild(modeBadge);
+    }
+    qrisPreview.appendChild(head);
+
+    const detailParts = isMerchant
+      ? [parsed.provider, parsed.merchantName, parsed.merchantCity]
+      : [parsed.provider || bankInput.value.trim()];
+    const detailText = detailParts.filter(Boolean).join(' · ');
+    if (detailText) {
+      const detail = document.createElement('div');
+      detail.className = 'qris-preview-detail';
+      detail.textContent = detailText;
+      qrisPreview.appendChild(detail);
+    }
+
+    let noteText = '';
+    if (parsed.kind === 'merchant_dynamic') noteText = t('payment.qrisDynamicWarning');
+    else if (parsed.kind === 'generic') noteText = t('payment.qrisGenericNote');
+    if (noteText) {
+      const note = document.createElement('div');
+      note.className = 'qris-preview-note';
+      note.textContent = noteText;
+      qrisPreview.appendChild(note);
+    }
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-secondary qris-remove-btn';
+    removeBtn.textContent = t('payment.qrisRemove');
+    removeBtn.addEventListener('click', () => {
+      currentQris = '';
+      qrisPasteInput.value = '';
+      qrisFileInput.value = '';
+      clearQrisError();
+      saveCurrentPayment();
+      updateQrisPreview();
+    });
+    qrisPreview.appendChild(removeBtn);
+  };
+
+  const applyQrisPayload = (payload) => {
+    const candidate = typeof payload === 'string' ? payload.trim() : '';
+    if (!validateQrPayload(candidate) || !parseQris(candidate).valid) {
+      showQrisError(t('payment.qrisInvalidError'));
+      return false;
+    }
+    currentQris = candidate;
+    clearQrisError();
+    qrisPasteInput.value = '';
+    saveCurrentPayment();
+    updateQrisPreview();
+    return true;
+  };
+
+  qrisPasteToggle.addEventListener('click', () => {
+    qrisPastePanel.hidden = !qrisPastePanel.hidden;
+    qrisPasteToggle.setAttribute('aria-expanded', qrisPastePanel.hidden ? 'false' : 'true');
+    if (!qrisPastePanel.hidden) qrisPasteInput.focus();
+  });
+  qrisApplyBtn.addEventListener('click', () => applyQrisPayload(qrisPasteInput.value));
+  qrisFileInput.addEventListener('change', async () => {
+    const file = qrisFileInput.files?.[0];
+    if (!file) return;
+    clearQrisError();
+    qrisUploadBtn.disabled = true;
+    const decoded = await decodeQrFromFile(file);
+    qrisUploadBtn.disabled = false;
+    qrisFileInput.value = '';
+    if (!decoded) {
+      showQrisError(t('payment.qrisDecodeError'));
+      return;
+    }
+    applyQrisPayload(decoded);
+  });
+
+  refreshQrisPreview = updateQrisPreview;
+  updateQrisPreview();
 
   payBody.appendChild(bankGroup);
   payBody.appendChild(numGroup);
   payBody.appendChild(nameGroup);
+  payBody.appendChild(qrisSection);
   payCard.appendChild(payBody);
 
   containerEl.appendChild(payCard);
@@ -369,6 +573,19 @@ export function updateTranslations() {
   if (numLabel) numLabel.textContent = t('payment.accountNumber');
   const nameLabel = containerEl.querySelector('label[for="pay-account-name"]');
   if (nameLabel) nameLabel.textContent = t('payment.accountName');
+  const qrisTitle = containerEl.querySelector('.qris-section-title');
+  if (qrisTitle) qrisTitle.textContent = t('payment.qrisLabel');
+  const qrisUpload = containerEl.querySelector('.qris-upload-btn');
+  if (qrisUpload) qrisUpload.textContent = t('payment.qrisUpload');
+  const qrisGuide = containerEl.querySelector('.qris-guide-btn');
+  if (qrisGuide) qrisGuide.textContent = t('payment.qrisGuideLink');
+  const qrisPasteToggle = containerEl.querySelector('.qris-paste-toggle');
+  if (qrisPasteToggle) qrisPasteToggle.textContent = t('payment.qrisPasteToggle');
+  const qrisPasteInput = containerEl.querySelector('.qris-paste-input');
+  if (qrisPasteInput) qrisPasteInput.placeholder = t('payment.qrisPastePlaceholder');
+  const qrisApply = containerEl.querySelector('.qris-apply-btn');
+  if (qrisApply) qrisApply.textContent = t('payment.qrisApply');
+  refreshQrisPreview?.();
 }
 /**
  * Generate a WhatsApp-formatted text summary from results.
@@ -411,7 +628,7 @@ export function generateWhatsAppText(results, params = {}, shareUrl = '', paymen
 
   text += `\n_Total: ${formatCurrency(grandTotal)}_`;
 
-  if (payment && (payment.bank || payment.accountNumber)) {
+  if (payment && (payment.bank || payment.accountNumber || payment.qris)) {
     text += `\n\n*${t('export.wa.payment')}:*`;
     if (payment.bank && payment.accountNumber) {
       text += `\n${payment.bank}: ${payment.accountNumber}`;
@@ -422,6 +639,20 @@ export function generateWhatsAppText(results, params = {}, shareUrl = '', paymen
     }
     if (payment.accountName) {
       text += `\n${t('export.wa.accountHolder')} ${payment.accountName}`;
+    }
+    if (payment.qris) {
+      const parsed = parseQris(payment.qris);
+      let label = '';
+      if (parsed.valid) {
+        if (parsed.merchantName) {
+          label = [parsed.provider, parsed.merchantName].filter(Boolean).join(' · ');
+        } else {
+          label = parsed.provider;
+        }
+      }
+      text += label
+        ? `\n${t('export.wa.qris').replace('{name}', label)}`
+        : `\n${t('export.wa.qrisAvailable')}`;
     }
   }
   if (shareUrl) {

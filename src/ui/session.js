@@ -8,7 +8,7 @@
 
 import { loadPaymentInfo } from './storage.js';
 
-const EMPTY_PAYMENT = { bank: '', accountNumber: '', accountName: '' };
+const EMPTY_PAYMENT = { bank: '', accountNumber: '', accountName: '', qris: '' };
 
 /** Raw (untrimmed) payment strings from a stored/shared payment or the saved default. */
 function rawPayment(info) {
@@ -50,12 +50,17 @@ export function subscribe(fn) {
 
 /**
  * Payment destination, trimmed, or null when every field is empty.
- * @returns {{bank: string, accountNumber: string, accountName: string}|null}
+ * @returns {{bank: string, accountNumber: string, accountName: string, qris: string}|null}
  */
 export function getPayment() {
-  const { bank, accountNumber, accountName } = state.payment;
-  const p = { bank: bank.trim(), accountNumber: accountNumber.trim(), accountName: accountName.trim() };
-  return p.bank || p.accountNumber || p.accountName ? p : null;
+  const { bank, accountNumber, accountName, qris } = state.payment;
+  const p = {
+    bank: (bank || '').trim(),
+    accountNumber: (accountNumber || '').trim(),
+    accountName: (accountName || '').trim(),
+    qris: (qris || '').trim(),
+  };
+  return p.bank || p.accountNumber || p.accountName || p.qris ? p : null;
 }
 
 /** Shallow-merge { historyId | payment | paid | receiptBlob } into the session and notify. */

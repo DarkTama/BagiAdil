@@ -4,7 +4,18 @@
  */
 
 import { formatCurrency } from '../engine/formatter.js';
+import { parseQris } from '../engine/qris.js';
 import { t } from '../i18n/index.js';
+import { openQrisModal } from './qris-modal.js';
+
+function qrisSummaryLabel(payment) {
+  const parsed = parseQris(payment.qris);
+  if (parsed.valid && parsed.merchantName) {
+    return [parsed.provider, parsed.merchantName].filter(Boolean).join(' · ');
+  }
+  if (parsed.valid && parsed.provider) return parsed.provider;
+  return payment.bank || t('payment.qrisDetectedGeneric');
+}
 
 /**
  * The discount that was actually applied. The engine clamps a discount larger
@@ -83,7 +94,7 @@ export function renderResults(result, containerEl, itemsMap = null, options = {}
   if (proof) containerEl.appendChild(proof);
   // Payment destination
   const payment = options.payment || null;
-  if (payment && (payment.bank || payment.accountNumber)) {
+  if (payment && (payment.bank || payment.accountNumber || payment.qris)) {
     const payBox = document.createElement('div');
     payBox.className = 'payment-info-box';
 
@@ -123,9 +134,38 @@ export function renderResults(result, containerEl, itemsMap = null, options = {}
       payDetails.appendChild(copyBtn);
     }
 
+    if (payment.qris) {
+      const qrisDetails = document.createElement('div');
+      qrisDetails.className = 'payment-qris-details';
+
+      const qrisLabel = document.createElement('span');
+      qrisLabel.className = 'payment-qris-label';
+      qrisLabel.textContent = qrisSummaryLabel(payment);
+      qrisDetails.appendChild(qrisLabel);
+
+      const showQrBtn = document.createElement('button');
+      showQrBtn.type = 'button';
+      showQrBtn.className = 'btn btn-secondary btn-show-qris';
+      showQrBtn.textContent = `\u{1F4F1} ${t('payment.qrisShowStatic')}`;
+      showQrBtn.addEventListener('click', () => {
+        openQrisModal({
+          qris: payment.qris,
+          bank: payment.bank,
+          accountName: payment.accountName,
+          forceStatic: true,
+        });
+      });
+      qrisDetails.appendChild(showQrBtn);
+
+      payDetails.appendChild(qrisDetails);
+    }
+
     payBox.appendChild(payDetails);
     containerEl.appendChild(payBox);
   }
+
+  const paymentQris = payment?.qris || '';
+  const paymentQrisParsed = paymentQris ? parseQris(paymentQris) : null;
 
   // Paid summary (only when the paid tracker is enabled)
   if (onTogglePaid) {
@@ -217,6 +257,26 @@ export function renderResults(result, containerEl, itemsMap = null, options = {}
     details.appendChild(createDetailRow(t('results.preRounding'), formatCurrency(p.preRoundingTotal)));
 
     card.appendChild(details);
+
+    if (paymentQris && Number(p.finalPayment) > 0) {
+      const payQrBtn = document.createElement('button');
+      payQrBtn.type = 'button';
+      payQrBtn.className = 'btn btn-secondary btn-pay-qris';
+      const isStaticMerchant = paymentQrisParsed?.kind === 'merchant_static';
+      payQrBtn.textContent = `\u{1F4F1} ${
+        isStaticMerchant ? t('payment.qrisPayBtn') : t('payment.qrisPayGenericBtn')
+      }`;
+      payQrBtn.addEventListener('click', () => {
+        openQrisModal({
+          qris: paymentQris,
+          bank: payment.bank,
+          accountName: payment.accountName,
+          participantName: p.name,
+          amount: p.finalPayment,
+        });
+      });
+      card.appendChild(payQrBtn);
+    }
 
     // Mark-as-paid toggle (omitted in the read-only shared view)
     if (onTogglePaid) {

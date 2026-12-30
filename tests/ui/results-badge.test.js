@@ -1,6 +1,18 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { renderResults } from '../../src/ui/results.js';
+import { computeCrc16Ccitt } from '../../src/engine/qris.js';
+
+const tlv = (tag, value) => `${tag}${String(value.length).padStart(2, '0')}${value}`;
+const qrisBody =
+  tlv('00', '01') +
+  tlv('01', '11') +
+  tlv('26', tlv('00', 'ID.CO.BCA.WWW')) +
+  tlv('58', 'ID') +
+  tlv('59', 'WARUNG MAKAN BUDI') +
+  tlv('60', 'JAKARTA');
+const QRIS = `${qrisBody}6304${computeCrc16Ccitt(`${qrisBody}6304`)}`;
+const GENERIC_QRIS = 'https://link.dana.id/qr/abc123';
 
 const base = {
   participants: [],
@@ -59,5 +71,64 @@ describe('results proof and rounding (feature #3)', () => {
     const el = document.createElement('div');
     renderResults({ ...base, verification: { balanced: true } }, el);
     expect(el.querySelector('.result-proof')).toBeNull();
+  });
+});
+
+describe('payment QR display', () => {
+  const participant = (name, finalPayment) => ({
+    name,
+    originalOrder: finalPayment,
+    discount: 0,
+    discountedOrder: finalPayment,
+    shippingShare: 0,
+    preRoundingTotal: finalPayment,
+    finalPayment,
+  });
+
+  it('renders the payment box with a static QR button when only payment.qris is set', () => {
+    const el = document.createElement('div');
+    renderResults(
+      { participants: [participant('A', 10000)], grandTotal: 10000, verification: { balanced: true } },
+      el,
+      null,
+      { payment: { bank: '', accountNumber: '', accountName: '', qris: QRIS } },
+    );
+    expect(el.querySelector('.payment-info-box')).not.toBeNull();
+    const showBtn = el.querySelector('.btn-show-qris');
+    expect(showBtn).not.toBeNull();
+    expect(showBtn.textContent).toContain('Tampilkan QR Statis');
+    expect(el.querySelector('.payment-qris-label').textContent).toContain('WARUNG MAKAN BUDI');
+  });
+
+  it('adds a participant QR button only for participants with finalPayment > 0', () => {
+    const el = document.createElement('div');
+    renderResults(
+      {
+        participants: [participant('A', 15000), participant('B', 0)],
+        grandTotal: 15000,
+        verification: { balanced: true },
+      },
+      el,
+      null,
+      { payment: { bank: '', accountNumber: '', accountName: '', qris: QRIS } },
+    );
+    const cards = el.querySelectorAll('.result-card');
+    expect(cards[0].querySelector('.btn-pay-qris')).not.toBeNull();
+    expect(cards[0].querySelector('.btn-pay-qris').textContent).toContain('Bayar via QRIS');
+    expect(cards[1].querySelector('.btn-pay-qris')).toBeNull();
+  });
+
+  it('uses the generic QR button label for non-EMVCo payloads', () => {
+    const el = document.createElement('div');
+    renderResults(
+      { participants: [participant('A', 10000)], grandTotal: 10000, verification: { balanced: true } },
+      el,
+      null,
+      { payment: { bank: '', accountNumber: '', accountName: '', qris: GENERIC_QRIS } },
+    );
+    const btn = el.querySelector('.btn-pay-qris');
+    expect(btn).not.toBeNull();
+    expect(btn.textContent).toContain('Bayar via QR');
+    expect(btn.textContent).not.toContain('Bayar via QRIS');
   });
 });

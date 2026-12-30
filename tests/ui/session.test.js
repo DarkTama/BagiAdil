@@ -43,15 +43,29 @@ describe('session', () => {
   it('payment: raw strings in, trimmed or null out, default restored on reset', () => {
     localStorage.setItem('bagiadil_payment', JSON.stringify({ bank: 'BCA', accountNumber: '1', accountName: '' }));
     session.resetSession();
-    expect(session.getSession().payment).toEqual({ bank: 'BCA', accountNumber: '1', accountName: '' });
+    expect(session.getSession().payment).toEqual({ bank: 'BCA', accountNumber: '1', accountName: '', qris: '' });
     session.update({ payment: { bank: ' ', accountNumber: '', accountName: ' ' } });
     expect(session.getPayment()).toBeNull();
     session.update({ payment: { bank: 'Mandiri ', accountNumber: '', accountName: '' } });
-    expect(session.getPayment()).toEqual({ bank: 'Mandiri', accountNumber: '', accountName: '' });
+    expect(session.getPayment()).toEqual({ bank: 'Mandiri', accountNumber: '', accountName: '', qris: '' });
     session.resetSession({ payment: { bank: 'GoPay' } });
-    expect(session.getSession().payment).toEqual({ bank: 'GoPay', accountNumber: '', accountName: '' });
+    expect(session.getSession().payment).toEqual({ bank: 'GoPay', accountNumber: '', accountName: '', qris: '' });
     session.resetSession();
     expect(session.getSession().payment.bank).toBe('BCA');
+  });
+
+  it('payment: getPayment returns non-null when only qris is set', () => {
+    session.update({
+      payment: { bank: '', accountNumber: '', accountName: '', qris: ' https://link.dana.id/qr/abc123 ' },
+    });
+    expect(session.getPayment()).toEqual({
+      bank: '',
+      accountNumber: '',
+      accountName: '',
+      qris: 'https://link.dana.id/qr/abc123',
+    });
+    session.update({ payment: { bank: '', accountNumber: '', accountName: '', qris: '   ' } });
+    expect(session.getPayment()).toBeNull();
   });
 
   it('stale is derived from the editor snapshot vs calc.snapshot', () => {

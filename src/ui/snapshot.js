@@ -17,6 +17,7 @@
  */
 
 import { splitBill } from '../engine/calculator.js';
+import { validateQrPayload } from '../engine/qris.js';
 import {
   compressToEncodedURIComponent,
   decompressFromEncodedURIComponent,
@@ -49,11 +50,12 @@ export function buildSnapshot(participants, params, items, payment = null) {
       })),
     })),
   };
-  if (payment && (payment.bank || payment.accountNumber || payment.accountName)) {
+  if (payment && (payment.bank || payment.accountNumber || payment.accountName || payment.qris)) {
     snap.payment = {
       bank: payment.bank || '',
       accountNumber: payment.accountNumber || '',
       accountName: payment.accountName || '',
+      ...(payment.qris ? { qris: payment.qris } : {}),
     };
   }
   return snap;
@@ -219,12 +221,17 @@ export function encodeSnapshot(snapshot) {
     params.totalShipping || 0,
     items,
   ];
-  if (snapshot.payment && (snapshot.payment.bank || snapshot.payment.accountNumber || snapshot.payment.accountName)) {
-    compact.push([
+  if (
+    snapshot.payment &&
+    (snapshot.payment.bank || snapshot.payment.accountNumber || snapshot.payment.accountName || snapshot.payment.qris)
+  ) {
+    const pay = [
       snapshot.payment.bank || '',
       snapshot.payment.accountNumber || '',
       snapshot.payment.accountName || '',
-    ]);
+    ];
+    if (snapshot.payment.qris) pay.push(snapshot.payment.qris);
+    compact.push(pay);
   }
   return compressToEncodedURIComponent(JSON.stringify(compact));
 }
@@ -273,6 +280,10 @@ export function validateSnapshot(snap) {
   if (!itemsOk) return false;
   if (payment !== undefined && payment !== null) {
     if (!isStr(payment.bank) || !isStr(payment.accountNumber) || !isStr(payment.accountName)) return false;
+    if (payment.qris !== undefined) {
+      if (!isStr(payment.qris)) return false;
+      if (payment.qris && !validateQrPayload(payment.qris)) return false;
+    }
   }
   return true;
 }
@@ -327,10 +338,12 @@ function rebuildFromCompact(json) {
     })),
   };
   if (pay !== undefined && pay !== null) {
-    if (!Array.isArray(pay) || pay.length < 3) return null;
-    const [bank, accountNumber, accountName] = pay;
-    if (bank || accountNumber || accountName) {
-      res.payment = { bank, accountNumber, accountName };
+    if (!Array.isArray(pay) || pay.length < 3 || pay.length > 4) return null;
+    const [bank, accountNumber, accountName, qris = ''] = pay;
+    if (bank || accountNumber || accountName || qris) {
+      res.payment = qris
+        ? { bank, accountNumber, accountName, qris }
+        : { bank, accountNumber, accountName };
     }
   }
   return validateSnapshot(res) ? res : null;
