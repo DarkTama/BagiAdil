@@ -308,6 +308,73 @@ Subtotal Pesanan (3 menu) Rp76.400`;
     ]);
     expect(result.items.map((item) => item.price)).toEqual([34100, 9600, 32700]);
   });
+
+  it('disambiguates duplicate base names with variant sub-lines and ignores UI noise', () => {
+    const text = `Rincian Pesanan
+1 x MIE GACOAN Rp16.500
+LEVEL 3
+3 x MIE GACOAN Rp49.500
+LEVEL 1
+2 x MIE GACOAN Rp33.000
+LEVEL 2
+1 x MIE GACOAN Rp16.500
+LEVEL 4
+Lihat Lebih Sedikit
+Subtotal Pesanan (4 menu) Rp115.500
+Voucher Diskon -Rp10.000
+Biaya Pengiriman Rp13.000
+Biaya Layanan Rp4.000
+Biaya Pengemasan Rp3.000`;
+
+    const result = parseShopeeReceipt(text);
+    expect(result.items.map((item) => item.name)).toEqual([
+      'MIE GACOAN (LEVEL 3)',
+      'MIE GACOAN (LEVEL 1)',
+      'MIE GACOAN (LEVEL 2)',
+      'MIE GACOAN (LEVEL 4)',
+    ]);
+    expect(result.items.map((item) => item.quantity)).toEqual([1, 3, 2, 1]);
+    expect(result.items.map((item) => item.price)).toEqual([16500, 16500, 16500, 16500]);
+    expect(result.items.map((item) => item.total)).toEqual([16500, 49500, 33000, 16500]);
+  });
+
+  it('merges duplicate items with identical name and unit price when no variant is present', () => {
+    const text = `Rincian Pesanan
+1 x ES TEH MANIS Rp5.000
+2 x ES TEH MANIS Rp10.000
+Subtotal Pesanan (3 menu) Rp15.000`;
+
+    const result = parseShopeeReceipt(text);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toEqual({
+      name: 'ES TEH MANIS',
+      quantity: 3,
+      price: 5000,
+      total: 15000,
+    });
+  });
+
+  it('does not merge duplicate names with different unit prices', () => {
+    const text = `Rincian Pesanan
+1 x MIE AYAM Rp15.000
+1 x MIE AYAM Rp20.000
+Subtotal Pesanan (2 menu) Rp35.000`;
+
+    const result = parseShopeeReceipt(text);
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0]).toEqual({
+      name: 'MIE AYAM',
+      quantity: 1,
+      price: 15000,
+      total: 15000,
+    });
+    expect(result.items[1]).toEqual({
+      name: 'MIE AYAM',
+      quantity: 1,
+      price: 20000,
+      total: 20000,
+    });
+  });
 });
 
 describe('GoFood real receipt parser', () => {

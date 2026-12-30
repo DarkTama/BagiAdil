@@ -18,10 +18,20 @@ export function parseShopeeReceipt(text) {
     .map((l) => l.trim().replace(/^[^\w[]+/, '').trim())
     .filter(Boolean);
 
-  const items = [];
+  const records = [];
+  let lastRecord = null;
   let subtotal = 0;
   let discount = 0;
   let deliveryFee = 0;
+
+  const addItem = (name, quantity, price, total) => {
+    const record = {
+      item: { name, quantity, price, total },
+      notes: [],
+    };
+    records.push(record);
+    lastRecord = record;
+  };
 
   // Primary pattern for real receipts: "1 x  Item Name  Rp47.600"
   // Item thumbnails OCR as up to two short junk tokens before the qty
@@ -53,6 +63,7 @@ export function parseShopeeReceipt(text) {
         subtotal = parsePrice(lines[i + 1]);
         i++;
       }
+      lastRecord = null;
       continue;
     }
 
@@ -65,6 +76,7 @@ export function parseShopeeReceipt(text) {
         discount = parsePrice(lines[i + 1]);
         i++;
       }
+      lastRecord = null;
       continue;
     }
 
@@ -77,6 +89,7 @@ export function parseShopeeReceipt(text) {
         deliveryFee += parsePrice(lines[i + 1]);
         i++;
       }
+      lastRecord = null;
       continue;
     }
 
@@ -89,11 +102,13 @@ export function parseShopeeReceipt(text) {
         deliveryFee += parsePrice(lines[i + 1]);
         i++;
       }
+      lastRecord = null;
       continue;
     }
 
     // Skip other known labels (Rincian Pesanan, Total harga, etc.)
     if (/^(rincian\s*pesanan|total\s*harga)/i.test(line)) {
+      lastRecord = null;
       continue;
     }
 
@@ -112,7 +127,7 @@ export function parseShopeeReceipt(text) {
           const name = splitMatch[2].trim();
           const total = parsePrice(line);
           if (qty > 0 && name.length > 1 && total >= 1000) {
-            items.push({ name, quantity: qty, price: Math.round(total / qty), total });
+            addItem(name, qty, Math.round(total / qty), total);
             i++;
             continue;
           }
@@ -129,7 +144,7 @@ export function parseShopeeReceipt(text) {
       const total = parsePrice(realMatch[3]);
       if (qty > 0) {
         const price = Math.round(total / qty);
-        items.push({ name, quantity: qty, price, total });
+        addItem(name, qty, price, total);
         continue;
       }
     }
@@ -140,7 +155,7 @@ export function parseShopeeReceipt(text) {
       const name = matchA[1].trim();
       const qty = parseInt(matchA[2], 10);
       const price = parsePrice(matchA[3]);
-      items.push({ name, quantity: qty, price, total: qty * price });
+      addItem(name, qty, price, qty * price);
       continue;
     }
 
@@ -150,7 +165,7 @@ export function parseShopeeReceipt(text) {
       const name = matchB[1].trim();
       const price = parsePrice(matchB[2]);
       if (name.length > 1 && price >= 1000) {
-        items.push({ name, quantity: 1, price, total: price });
+        addItem(name, 1, price, price);
       }
       continue;
     }
@@ -162,10 +177,53 @@ export function parseShopeeReceipt(text) {
       const name = splitMatchB[2].trim();
       const total = parsePrice(lines[i + 1]);
       if (qty > 0 && name.length > 1 && total >= 1000) {
-        items.push({ name, quantity: qty, price: Math.round(total / qty), total });
+        addItem(name, qty, Math.round(total / qty), total);
         i++;
         continue;
       }
+    }
+
+    // Collect candidate variant/note sub-lines that immediately follow an item.
+    // Summary lines end the attachment window; UI noise and price lines are skipped.
+    if (lastRecord) {
+      if (isSummaryOrHeaderLine(line)) {
+        lastRecord = null;
+      } else if (!isNoteNoiseLine(line)) {
+        lastRecord.notes.push(line);
+      }
+    }
+  }
+
+  const normalize = (value) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+
+  // Disambiguate duplicate base names using their clean variant/note sub-lines.
+  const baseNameCounts = new Map();
+  for (const record of records) {
+    const key = normalize(record.item.name);
+    baseNameCounts.set(key, (baseNameCounts.get(key) || 0) + 1);
+  }
+  for (const record of records) {
+    const key = normalize(record.item.name);
+    if (baseNameCounts.get(key) > 1 && record.notes.length > 0) {
+      const variant = record.notes.join(', ');
+      record.item.name = `${record.item.name} (${variant})`;
+    }
+  }
+
+  // Merge items that still share the same normalized name and unit price.
+  const items = [];
+  const mergedIndex = new Map();
+  for (const record of records) {
+    const { name, quantity, price, total } = record.item;
+    const mergeKey = `${normalize(name)}\u0000${price}`;
+    const existing = mergedIndex.get(mergeKey);
+    if (existing) {
+      existing.quantity += quantity;
+      existing.total += total;
+    } else {
+      const mergedItem = { name, quantity, price, total };
+      mergedIndex.set(mergeKey, mergedItem);
+      items.push(mergedItem);
     }
   }
 
@@ -176,6 +234,32 @@ export function parseShopeeReceipt(text) {
     deliveryFee,
     platform: 'shopeefood',
   };
+}
+
+function isSummaryOrHeaderLine(line) {
+  return (
+    /subtotal/i.test(line) ||
+    /voucher\s*diskon|diskon\s*shopeefood|^diskon|^voucher/i.test(line) ||
+    (/biaya|^tip\b/i.test(line) && !/total/i.test(line)) ||
+    /^(ongkir|delivery)/i.test(line) ||
+    /^(rincian\s*pesanan|total\s*harga)/i.test(line) ||
+    /^total\b/i.test(line)
+  );
+}
+
+function isNoteNoiseLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (/^\[/.test(trimmed) || /\[\s*\]/.test(trimmed)) return true;
+  if (/^lihat\s+(?:lebih\s+(?:sedikit|banyak)|selengkapnya)\b/i.test(trimmed)) return true;
+  if (/^sudah\s+termasuk\s+pajak\b/i.test(trimmed)) return true;
+  if (/^tambah$/i.test(trimmed)) return true;
+  // Standalone numbers, prices, or punctuation-only OCR fragments.
+  if (/^[\d\s.,:;!?\-–—()[\]{}'"\/\\+*=&%#@|~_]+$/.test(trimmed)) return true;
+  if (/\brp\.?\s*[\d.,]+/i.test(trimmed)) return true;
+  if (isSkipOrSummaryLine(trimmed)) return true;
+  if (isSummaryOrHeaderLine(trimmed)) return true;
+  return false;
 }
 
 function isSkipOrSummaryLine(line) {
