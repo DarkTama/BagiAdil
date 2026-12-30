@@ -1,6 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import worker from '../../worker/index.js';
 import { encodeSnapshot, decodeSnapshot } from '../../src/ui/snapshot.js';
+import { computeCrc16Ccitt } from '../../src/engine/qris.js';
+
+const tlv = (tag, value) => `${tag}${String(value.length).padStart(2, '0')}${value}`;
+const qrisBody =
+  tlv('00', '01') +
+  tlv('01', '11') +
+  tlv('26', tlv('00', 'ID.CO.BCA.WWW')) +
+  tlv('58', 'ID') +
+  tlv('59', 'WARUNG MAKAN BUDI') +
+  tlv('60', 'JAKARTA');
+const QRIS = `${qrisBody}6304${computeCrc16Ccitt(`${qrisBody}6304`)}`;
 
 // Mirrors worker/index.js (a Worker module may only export handlers).
 const MAX_BYTES = 32 * 1024;
@@ -43,6 +54,36 @@ describe('shortlink worker', () => {
     const html = await page.text();
     const payload = html.match(/#share=([^"]+)"/)[1];
     expect(decodeSnapshot(payload)).toEqual(decodeSnapshot(encodeSnapshot(snap)));
+  });
+
+  it('preserves payment.qris through POST /api/s and GET /s/:id', async () => {
+    const env = makeEnv();
+    const withQris = { ...snap, payment: { ...snap.payment, qris: QRIS } };
+    const res = await worker.fetch(post(encodeSnapshot(withQris)), env);
+    expect(res.status).toBe(201);
+    const { id } = await res.json();
+
+    const page = await worker.fetch(new Request(`${ORIGIN}/s/${id}`), env);
+    const html = await page.text();
+    const payload = html.match(/#share=([^"]+)"/)[1];
+    expect(decodeSnapshot(payload).payment).toEqual(withQris.payment);
+
+    const qrisOnly = { ...snap, payment: { bank: '', accountNumber: '', accountName: '', qris: QRIS } };
+    const res2 = await worker.fetch(post(encodeSnapshot(qrisOnly)), env);
+    expect(res2.status).toBe(201);
+    const { id: id2 } = await res2.json();
+    const html2 = await (await worker.fetch(new Request(`${ORIGIN}/s/${id2}`), env)).text();
+    const payload2 = html2.match(/#share=([^"]+)"/)[1];
+    expect(decodeSnapshot(payload2).payment).toEqual(qrisOnly.payment);
+  });
+
+  it('rejects a snapshot with an invalid or oversized payment.qris', async () => {
+    const env = makeEnv();
+    const bad = { ...snap, payment: { bank: '', accountNumber: '', accountName: '', qris: 'bad\nqr' } };
+    expect((await worker.fetch(post(encodeSnapshot(bad)), env)).status).toBe(400);
+    const tooLong = { ...snap, payment: { bank: '', accountNumber: '', accountName: '', qris: 'x'.repeat(1025) } };
+    expect((await worker.fetch(post(encodeSnapshot(tooLong)), env)).status).toBe(400);
+    expect(env.store.size).toBe(0);
   });
 
   it('rejects garbage, oversize bodies, other origins and wrong methods', async () => {

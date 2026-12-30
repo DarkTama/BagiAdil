@@ -487,7 +487,7 @@ export function mergeGroups(incoming) {
 
 /**
  * Save host payment info to localStorage.
- * @param {{bank?: string, accountNumber?: string, accountName?: string}|null} info
+ * @param {{bank?: string, accountNumber?: string, accountName?: string, qris?: string}|null} info
  */
 export function savePaymentInfo(info) {
   try {
@@ -498,11 +498,12 @@ export function savePaymentInfo(info) {
     const bank = (info.bank || '').trim();
     const accountNumber = (info.accountNumber || '').trim();
     const accountName = (info.accountName || '').trim();
-    if (!bank && !accountNumber && !accountName) {
+    const qris = (info.qris || '').trim();
+    if (!bank && !accountNumber && !accountName && !qris) {
       localStorage.removeItem(PAYMENT_KEY);
       return;
     }
-    localStorage.setItem(PAYMENT_KEY, JSON.stringify({ bank, accountNumber, accountName }));
+    localStorage.setItem(PAYMENT_KEY, JSON.stringify({ bank, accountNumber, accountName, qris }));
   } catch {
     // silently fail
   }
@@ -510,7 +511,7 @@ export function savePaymentInfo(info) {
 
 /**
  * Load host payment info from localStorage.
- * @returns {{bank: string, accountNumber: string, accountName: string}|null}
+ * @returns {{bank: string, accountNumber: string, accountName: string, qris: string}|null}
  */
 export function loadPaymentInfo() {
   try {
@@ -521,8 +522,9 @@ export function loadPaymentInfo() {
     const bank = (parsed.bank || '').trim();
     const accountNumber = (parsed.accountNumber || '').trim();
     const accountName = (parsed.accountName || '').trim();
-    if (!bank && !accountNumber && !accountName) return null;
-    return { bank, accountNumber, accountName };
+    const qris = (parsed.qris || '').trim();
+    if (!bank && !accountNumber && !accountName && !qris) return null;
+    return { bank, accountNumber, accountName, qris };
   } catch {
     return null;
   }

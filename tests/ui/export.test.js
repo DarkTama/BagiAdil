@@ -1,9 +1,23 @@
 // @vitest-environment jsdom
 
-import { describe, it, expect, beforeAll } from 'vitest';
-import { generateWhatsAppText } from '../../src/ui/export.js';
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { generateWhatsAppText, initExport } from '../../src/ui/export.js';
 import { splitBill } from '../../src/engine/calculator.js';
+import { computeCrc16Ccitt } from '../../src/engine/qris.js';
+import { getSession, resetSession, update } from '../../src/ui/session.js';
 import { setLocale } from '../../src/i18n/index.js';
+
+const tlv = (tag, value) => `${tag}${String(value.length).padStart(2, '0')}${value}`;
+const qrisBody =
+  tlv('00', '01') +
+  tlv('01', '11') +
+  tlv('26', tlv('00', 'ID.CO.BCA.WWW')) +
+  tlv('58', 'ID') +
+  tlv('59', 'WARUNG MAKAN BUDI') +
+  tlv('60', 'JAKARTA');
+const VALID_QRIS = `${qrisBody}6304${computeCrc16Ccitt(`${qrisBody}6304`)}`;
+const GENERIC_QRIS = 'https://link.dana.id/qr/abc123';
+const EMPTY_PAYMENT = { bank: '', accountNumber: '', accountName: '', qris: '' };
 
 describe('Export - WhatsApp Text Generation', () => {
   beforeAll(() => {
@@ -191,5 +205,111 @@ describe('Export - WhatsApp items', () => {
   it('keeps the compact "- " list when no items are given', () => {
     const result = splitBill({ orders: [{ name: 'Ani', amount: 30000 }], totalDiscount: 0, totalShipping: 0 });
     expect(generateWhatsAppText(result)).toContain('- Ani: Rp 30.000\n');
+  });
+});
+
+describe('Export - WhatsApp payment QR line', () => {
+  beforeAll(() => {
+    setLocale('id');
+  });
+
+  const result = splitBill({ orders: [{ name: 'Alice', amount: 25000 }], totalDiscount: 0, totalShipping: 0 });
+  const params = { totalDiscount: 0, totalShipping: 0 };
+
+  it('renders the payment section with QR info when only qris is set', () => {
+    const text = generateWhatsAppText(result, params, '', { ...EMPTY_PAYMENT, qris: VALID_QRIS });
+    expect(text).toContain('*Pembayaran:*');
+    expect(text).toContain('QRIS:');
+    expect(text).toContain('WARUNG MAKAN BUDI');
+    expect(text).toContain('BCA');
+  });
+
+  it('includes both bank details and the QR info line when both are set', () => {
+    const text = generateWhatsAppText(result, params, '', {
+      bank: 'BCA',
+      accountNumber: '1234567890',
+      accountName: 'Budi',
+      qris: VALID_QRIS,
+    });
+    expect(text).toContain('BCA: 1234567890');
+    expect(text).toContain('a.n. Budi');
+    expect(text).toContain('QRIS:');
+    expect(text).toContain('WARUNG MAKAN BUDI');
+  });
+
+  it('shows detected provider for a generic personal QR payload', () => {
+    const text = generateWhatsAppText(result, params, '', { ...EMPTY_PAYMENT, qris: GENERIC_QRIS });
+    expect(text).toContain('QRIS:');
+    expect(text).toContain('DANA');
+  });
+});
+
+describe('Export - QRIS payment form', () => {
+  let container;
+
+  beforeAll(() => {
+    setLocale('id');
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    resetSession({ payment: { ...EMPTY_PAYMENT } });
+    document.body.innerHTML = '';
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    initExport(container);
+  });
+
+  function paste(value) {
+    const input = container.querySelector('.qris-paste-input');
+    input.value = value;
+    container.querySelector('.qris-apply-btn').click();
+  }
+
+  it('pasting a valid EMVCo QRIS saves it and shows provider and merchant', () => {
+    paste(VALID_QRIS);
+    expect(getSession().payment.qris).toBe(VALID_QRIS);
+    expect(JSON.parse(localStorage.getItem('bagiadil_payment')).qris).toBe(VALID_QRIS);
+
+    const preview = container.querySelector('.qris-preview');
+    expect(preview.hidden).toBe(false);
+    expect(preview.textContent).toContain('BCA');
+    expect(preview.textContent).toContain('WARUNG MAKAN BUDI');
+    expect(preview.querySelector('.qris-remove-btn')).not.toBeNull();
+  });
+
+  it('Remove clears the stored QRIS and hides the preview', () => {
+    paste(VALID_QRIS);
+    previewRemove();
+    expect(getSession().payment.qris).toBe('');
+    expect(localStorage.getItem('bagiadil_payment')).toBeNull();
+    expect(container.querySelector('.qris-preview').hidden).toBe(true);
+  });
+
+  function previewRemove() {
+    container.querySelector('.qris-remove-btn').click();
+  }
+
+  it('pasting an invalid or oversized payload shows an error and keeps the existing QRIS', () => {
+    update({ payment: { ...EMPTY_PAYMENT, qris: VALID_QRIS } });
+    expect(container.querySelector('.qris-preview').hidden).toBe(false);
+
+    paste('bad\nqr');
+    const error = container.querySelector('.qris-error');
+    expect(error.hidden).toBe(false);
+    expect(error.textContent.length).toBeGreaterThan(0);
+    expect(getSession().payment.qris).toBe(VALID_QRIS);
+
+    paste('x'.repeat(1025));
+    expect(error.hidden).toBe(false);
+    expect(getSession().payment.qris).toBe(VALID_QRIS);
+  });
+
+  it('pasting a generic personal QR URL shows the static badge with provider', () => {
+    paste(GENERIC_QRIS);
+    const preview = container.querySelector('.qris-preview');
+    expect(preview.hidden).toBe(false);
+    expect(preview.textContent).toContain('QR Pembayaran Statis');
+    expect(preview.textContent).toContain('DANA');
   });
 });

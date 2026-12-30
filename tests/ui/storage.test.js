@@ -252,6 +252,27 @@ describe('Storage - localStorage integration', () => {
         bank: 'BCA',
         accountNumber: '1234567890',
         accountName: 'Budi',
+        qris: '',
+      });
+    });
+
+    it('should save and load payment info with qris only', () => {
+      savePaymentInfo({ qris: 'https://link.dana.id/qr/abc123' });
+      expect(loadPaymentInfo()).toEqual({
+        bank: '',
+        accountNumber: '',
+        accountName: '',
+        qris: 'https://link.dana.id/qr/abc123',
+      });
+    });
+
+    it('should save and load payment info with bank and qris together', () => {
+      savePaymentInfo({ bank: 'BCA', qris: '000201010211' });
+      expect(loadPaymentInfo()).toEqual({
+        bank: 'BCA',
+        accountNumber: '',
+        accountName: '',
+        qris: '000201010211',
       });
     });
 
@@ -260,14 +281,21 @@ describe('Storage - localStorage integration', () => {
     });
 
     it('should return null when all fields are empty or whitespace', () => {
-      savePaymentInfo({ bank: '  ', accountNumber: '', accountName: ' ' });
+      savePaymentInfo({ bank: '  ', accountNumber: '', accountName: ' ', qris: ' ' });
       expect(loadPaymentInfo()).toBeNull();
     });
 
     it('should clear payment info', () => {
-      savePaymentInfo({ bank: 'GoPay', accountNumber: '08123456789', accountName: 'Budi' });
+      savePaymentInfo({ bank: 'GoPay', accountNumber: '08123456789', accountName: 'Budi', qris: 'https://link.dana.id/qr/abc123' });
       clearPaymentInfo();
       expect(loadPaymentInfo()).toBeNull();
+    });
+
+    it('should clear saved payment info when saving an all-empty payment', () => {
+      savePaymentInfo({ bank: 'GoPay', qris: 'https://link.dana.id/qr/abc123' });
+      savePaymentInfo({ bank: '', accountNumber: '', accountName: '', qris: '' });
+      expect(loadPaymentInfo()).toBeNull();
+      expect(localStorage.getItem('bagiadil_payment')).toBeNull();
     });
   });
 

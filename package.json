@@ -16,8 +16,10 @@
   },
   "dependencies": {
     "decimal.js": "^10.4.3",
+    "jsqr": "^1.4.0",
     "lz-string": "^1.5.0",
     "pdfjs-dist": "^4.0.0",
+    "qrcode": "^1.5.4",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
